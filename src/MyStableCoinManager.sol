@@ -2,7 +2,10 @@
 
 pragma solidity 0.8.27;
 
-import {IMyStableCoinManager} from "./interfaces/IMyStableCoinManager.sol";
+import { ReentrancyGuardTransient } from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
+import { SafeERC20, IERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import { IMyStableCoinManager } from "./interfaces/IMyStableCoinManager.sol";
+import { MyStablecoin } from "./MyStableCoin.sol";
 
 /* @title: MyStablecoinManager
  * @author: ThaddeusCrypto
@@ -15,7 +18,9 @@ import {IMyStableCoinManager} from "./interfaces/IMyStableCoinManager.sol";
  * @notice Este contrato se basa en gran medida en el sistema MakerDAO DSS (DAI).
  */
 
-contract MyStablecoinManager is IMyStableCoinManager {
+contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
+    
+    using SafeERC20 for IERC20;
 
     //Errors
     error StablecoinManager_DepositZeroAmount();
@@ -23,8 +28,13 @@ contract MyStablecoinManager is IMyStableCoinManager {
     error StablecoinManager_AddressZero();
     error StablecoinManager_LengthMismatch();
 
-    mapping(address => bool) public tokenAllowed;
+    mapping(uint256 id => address token) private tokenList;
+    mapping(address token => bool status) public tokenAllowed;
     mapping(address token => address priceFeed) public priceInfo;
+    mapping(address userWallet => mapping(address token => uint256 amount)) public collateralDeposited;
+    mapping(address userWallet => uint256 amountMinted) public stablecoinAmountMinted;
+
+    MyStablecoin public immutable myStablecoin;
 
     //modifier 
     function notZeroAmount(uint256 amount) private pure {
@@ -54,18 +64,26 @@ contract MyStablecoinManager is IMyStableCoinManager {
         }
 
         for(uint i = 0; i < tokensLength;){
+            tokenList[i] = tokens[i];
             tokenAllowed[tokens[i]] = true;
             priceInfo[tokens[i]] = prices[i];
             unchecked {
                 ++i;
             }
         }
+        myStablecoin = MyStablecoin(stablecoin);
     }
 
     //External functions
-    function depositCollateral(address token, uint256 amount) external {
+    function depositCollateral(address token, uint256 amount) external nonReentrant {
         notZeroAmount(amount);
         isAllowToken(token);
+
+        collateralDeposited[msg.sender][token] += amount;
+
+        emit CollateralDeposited(msg.sender, token, amount);
+
+        IERC20(token).safeTransferFrom(msg.sender, address(this),amount);
     }
 
     function depositCollateralAndMint() external {}
@@ -74,11 +92,30 @@ contract MyStablecoinManager is IMyStableCoinManager {
 
     function redeemCollateral() external {}
 
-    function mintMST() external {}
+    function mintMST(uint256 amountToMint) external nonReentrant {
+        notZeroAmount(amountToMint);
+
+        stablecoinAmountMinted[msg.sender] += amountToMint; 
+
+        verifyHealthFactor(msg.sender);
+    }
 
     function burnMST() external {}
 
     function liquidate() external {}
 
+    //View Functions
     function getHealthFactor() external view {}
+
+    function getCollateralInUSD(address user) public view returns(uint256 USDCollateral){}
+
+    //Internal & Private Functions
+    function verifyHealthFactor(address user) private view {}
+
+    ///@notice If a user healthFactor goes below 1, they can be liquidated.
+    function _healthFactor(address user) private view returns(uint256 healthFactor) {
+        uint256 totalMSTMInted = stablecoinAmountMinted[msg.sender];
+    }
+
+    
 } 
