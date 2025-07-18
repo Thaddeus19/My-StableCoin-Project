@@ -4,6 +4,7 @@ pragma solidity 0.8.27;
 
 import { ReentrancyGuardTransient } from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import { SafeERC20, IERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import { AggregatorV3Interface } from "@chainlink/interfaces/feeds/AggregatorV3Interface.sol";
 import { IMyStableCoinManager } from "./interfaces/IMyStableCoinManager.sol";
 import { MyStablecoin } from "./MyStableCoin.sol";
 
@@ -35,6 +36,10 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     mapping(address userWallet => uint256 amountMinted) public stablecoinAmountMinted;
 
     MyStablecoin public immutable myStablecoin;
+    ///note: This is because the priceFeed of the two tokens we are going to use have 8 decimal places, 
+    //so we need this setting for the calculations.
+    uint256 private constant PRICE_PRECISION = 1e10;
+    uint256 private constant PRECISION = 1e18;
 
     //modifier 
     function notZeroAmount(uint256 amount) private pure {
@@ -107,7 +112,27 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     //View Functions
     function getHealthFactor() external view {}
 
-    function getCollateralInUSD(address user) public view returns(uint256 USDCollateral){}
+    function getCollateralInUSD(address user) public view returns(uint256 USDCollateral){
+        uint256 i = 0;
+
+        while(tokenList[i] != address(0)){
+            uint256 amount = collateralDeposited[user][tokenList[i]]; 
+
+            USDCollateral += getUSDValue(tokenList[i],amount);
+
+            unchecked{
+                ++i;
+            }
+        }
+    }
+
+    ///@notice para evitar manipulaciones agregar una validacion para verificar que updatedAt no supere el maximo de tiempo 
+    ///que toleramos de actualizacion. Ejemplo 5 min si updatedAt fue hace mas de 5 min revertir la funcion o retornar 0 como valor.
+    function getUSDValue(address token, uint256 amount) public view returns(uint256 USDValue){
+       (,int256 price,,/* uint256 updatedAt */,) = AggregatorV3Interface(token).latestRoundData();
+
+       USDValue = ((uint256(price) * PRICE_PRECISION) * amount) / PRECISION;
+    }
 
     //Internal & Private Functions
     function verifyHealthFactor(address user) private view {}
