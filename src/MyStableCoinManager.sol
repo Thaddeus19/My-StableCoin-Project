@@ -28,6 +28,8 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     error StablecoinManager_TokenNotAllowed();
     error StablecoinManager_AddressZero();
     error StablecoinManager_LengthMismatch();
+    error StablecoinManager_BreakHealthFactor(uint256 userHealthFactor);
+    error StablecoinManager_MintFail();
 
     mapping(uint256 id => address token) private tokenList;
     mapping(address token => bool status) public tokenAllowed;
@@ -36,10 +38,14 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     mapping(address userWallet => uint256 amountMinted) public stablecoinAmountMinted;
 
     MyStablecoin public immutable myStablecoin;
-    ///note: This is because the priceFeed of the two tokens we are going to use have 8 decimal places, 
+    ///@dev This is because the priceFeed of the two tokens we are going to use have 8 decimal places, 
     //so we need this setting for the calculations.
     uint256 private constant PRICE_PRECISION = 1e10;
     uint256 private constant PRECISION = 1e18;
+    ///@dev 150% overcollateralized
+    uint256 private constant THRESHOLD = 50; 
+    uint256 private constant LIQUIDATION_PRECISION = 100; 
+    uint256 private constant MIN_HEALTHFACTOR = 1;
 
     //modifier 
     function notZeroAmount(uint256 amount) private pure {
@@ -103,6 +109,12 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
         stablecoinAmountMinted[msg.sender] += amountToMint; 
 
         verifyHealthFactor(msg.sender);
+
+        bool success = myStablecoin.mint(msg.sender, amountToMint);
+
+        if(!success){
+            revert StablecoinManager_MintFail();
+        }
     }
 
     function burnMST() external {}
@@ -110,7 +122,9 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     function liquidate() external {}
 
     //View Functions
-    function getHealthFactor() external view {}
+    function getHealthFactor(address user) external view returns(uint healthFactor) {
+       healthFactor = _healthFactor(user);
+    }
 
     function getCollateralInUSD(address user) public view returns(uint256 USDCollateral){
         uint256 i = 0;
@@ -135,11 +149,22 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     }
 
     //Internal & Private Functions
-    function verifyHealthFactor(address user) private view {}
+    function verifyHealthFactor(address user) private view {
+        uint256 healthFactor = _healthFactor(user);
+
+        if(healthFactor < MIN_HEALTHFACTOR){
+            revert StablecoinManager_BreakHealthFactor(healthFactor);
+        }
+    }
 
     ///@notice If a user healthFactor goes below 1, they can be liquidated.
     function _healthFactor(address user) private view returns(uint256 healthFactor) {
         uint256 totalMSTMInted = stablecoinAmountMinted[msg.sender];
+        uint256 USDCollateral = getCollateralInUSD(user);
+
+        uint256 collateraladjustment= (USDCollateral * THRESHOLD) / LIQUIDATION_PRECISION;
+
+        healthFactor = (collateraladjustment * PRECISION) / totalMSTMInted;
     }
 
     

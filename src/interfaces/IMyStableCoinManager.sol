@@ -22,5 +22,5 @@ interface IMyStableCoinManager {
 
     function liquidate() external;
 
-    function getHealthFactor() external view;
+    function getHealthFactor(address user) external view returns(uint healthFactor);
 }

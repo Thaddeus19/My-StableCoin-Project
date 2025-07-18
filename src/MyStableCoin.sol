@@ -11,6 +11,7 @@ import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
  * Stability: USD Peg
  */
 contract MyStablecoin is ERC20Burnable, Ownable {
+    
     error zeroAmount();
     error burnAmountExceedsBalance();
     error addressZero();
