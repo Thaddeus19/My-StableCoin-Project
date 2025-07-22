@@ -86,7 +86,7 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     }
 
     //External functions
-    function depositCollateral(address token, uint256 amount) external nonReentrant {
+    function depositCollateral(address token, uint256 amount) public nonReentrant {
         notZeroAmount(amount);
         isAllowToken(token);
 
@@ -97,13 +97,16 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
         IERC20(token).safeTransferFrom(msg.sender, address(this),amount);
     }
 
-    function depositCollateralAndMint() external {}
+    function depositCollateralAndMint(address collateralToken, uint256 collateralAmount, uint256 amountToMint) external {
+        depositCollateral(collateralToken, collateralAmount);
+        mintMST(amountToMint);
+    }
 
     function redeemCollateralForMST() external {}
 
     function redeemCollateral() external {}
 
-    function mintMST(uint256 amountToMint) external nonReentrant {
+    function mintMST(uint256 amountToMint) public nonReentrant {
         notZeroAmount(amountToMint);
 
         stablecoinAmountMinted[msg.sender] += amountToMint; 
@@ -143,7 +146,8 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     ///@notice para evitar manipulaciones agregar una validacion para verificar que updatedAt no supere el maximo de tiempo 
     ///que toleramos de actualizacion. Ejemplo 5 min si updatedAt fue hace mas de 5 min revertir la funcion o retornar 0 como valor.
     function getUSDValue(address token, uint256 amount) public view returns(uint256 USDValue){
-       (,int256 price,,/* uint256 updatedAt */,) = AggregatorV3Interface(token).latestRoundData();
+
+       (,int256 price,,/* uint256 updatedAt */,) = AggregatorV3Interface(priceInfo[token]).latestRoundData();
 
        USDValue = ((uint256(price) * PRICE_PRECISION) * amount) / PRECISION;
     }
