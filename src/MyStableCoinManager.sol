@@ -159,6 +159,8 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
         revert
 
         so verifyHealthFactor(msg.sender) is not placed in function burnMST
+        With the update to the verifyHealthFactor function it no longer reverts if the user has 0 in totalMSTMInted; but I don't see the need to validate the HealthFactor. 
+        Since if you burn some or all of the tokens; you are releasing your collateral from debt.
      */
 
     function burnMST(uint256 amountToBurn) public nonReentrant {

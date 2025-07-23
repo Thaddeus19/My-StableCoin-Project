@@ -39,6 +39,42 @@ contract ManagerTest is Test {
         ERC20Mock(wbtc).mint(alice, WBTC_BALANCE);
     }
 
+    function test_constructor_initialized() public {
+       address priceFeed1 = manager.priceInfo(weth);
+       address priceFeed2 = manager.priceInfo(wbtc);
+       assertEq(manager.tokenAllowed(weth), true);
+       assertEq(manager.tokenAllowed(wbtc), true);
+       assertEq(address(manager.myStablecoin()),address(myStablecoin));
+       assertEq(address(ethUSDPriceFeed),address(priceFeed1));
+       assertEq(address(btcUSDPriceFeed),address(priceFeed2));
+    }
+
+
+    function test_fail_constructor_initialized_LengthMismatch() public {
+        address[] memory tokens = new address[](2);
+        address[] memory priceFeeds = new address[](1);
+     
+        tokens[0] = networkConfigData.token1;
+        tokens[1] = networkConfigData.token2;
+        priceFeeds[0] = networkConfigData.token2PriceFeed;
+
+        vm.expectRevert(MyStablecoinManager.StablecoinManager_LengthMismatch.selector);
+        MyStablecoinManager managerFail = new MyStablecoinManager(address(myStablecoin),tokens,priceFeeds);
+    }
+
+    function test_fail_initialize_constructor_is_zero_address() public {
+        address[] memory tokens = new address[](2);
+        address[] memory priceFeeds = new address[](2);
+     
+        tokens[0] = networkConfigData.token1;
+        tokens[1] = networkConfigData.token2;
+        priceFeeds[0] = networkConfigData.token2PriceFeed;
+        priceFeeds[1] = networkConfigData.token2PriceFeed;
+
+        vm.expectRevert(MyStablecoinManager.StablecoinManager_AddressZero.selector);
+        MyStablecoinManager managerFail = new MyStablecoinManager(address(0),tokens,priceFeeds);
+    }
+
     function test_getUSDValue() public view {
         uint256 ethAmount = 5e18;
         uint256 expectedUsdValue = 10000e18;
