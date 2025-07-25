@@ -4,13 +4,17 @@ pragma solidity 0.8.27;
 import {Test, console} from "forge-std/Test.sol";
 import {DeployStablecoinScript} from "../../script/DeployStablecoin.s.sol";
 import {MyStablecoin} from "../../src/MyStableCoin.sol";
-import {MyStablecoinManager} from "../../src/MyStableCoinManager.sol";
+import {MyStablecoinManager, IMyStableCoinManager } from "../../src/MyStableCoinManager.sol";
 import {NetworkConfigData} from "../../script/NetworkConfig.s.sol";
 import { AggregatorV3Interface } from "@chainlink/interfaces/feeds/AggregatorV3Interface.sol";
 import { ERC20Mock } from "../Mocks/ERC20Mock.sol";
+import { IERC20Errors } from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 
 contract ManagerTest is Test {
     
+    //Mint event
+    event Transfer(address indexed from, address indexed to, uint256 value);
+
     MyStablecoin public myStablecoin;
     MyStablecoinManager public manager;
     DeployStablecoinScript private deployer;
@@ -83,14 +87,159 @@ contract ManagerTest is Test {
         assertEq(expectedUsdValue,actualUSDValue);
     }
 
+    function test_getTokenAmount_FromUSD() public {
+        uint256 usdAmount = 100 ether;
+        uint256 expectedTokenAmount = 0.05 ether;
+        uint256 actualUSDAmount = manager.getTokenAmountFromUSD(weth, usdAmount);
+
+        assertEq(actualUSDAmount,expectedTokenAmount);
+    }
+
     function test_fail_depositZeroCollateral() public {
         vm.startPrank(alice);
-       /*  uint256 collateralAmount = 10 ether;
-        ERC20Mock(weth).approve(address(manager), collateralAmount); */
 
-        vm.expectRevert(MyStablecoinManager.StablecoinManager_DepositZeroAmount.selector);
+        vm.expectRevert(MyStablecoinManager.StablecoinManager_ZeroAmount.selector);
         manager.depositCollateral(weth,0);
 
+        vm.stopPrank();
+    }
+
+    function test_fail_depositInvalidCollateralToken() public {
+        vm.startPrank(alice);
+        uint256 collateralAmount = 10 ether;
+
+        vm.expectRevert(MyStablecoinManager.StablecoinManager_TokenNotAllowed.selector);
+        manager.depositCollateral(address(0x8525),collateralAmount);
+
+        vm.stopPrank();
+    }
+
+    function test_fail_depositCollateralTokenNotApproved() public {
+        vm.startPrank(alice);
+        uint256 collateralAmount = 10 ether;
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IERC20Errors.ERC20InsufficientAllowance.selector,
+                address(manager),
+                0,
+                collateralAmount
+            )
+        );
+        manager.depositCollateral(weth,collateralAmount);
+
+        vm.stopPrank();
+    }
+
+    function test_deposit_collateral() public {
+        uint256 collateralAmount = 10 ether;
+        approveAmountCollateral(collateralAmount);
+
+        vm.startPrank(alice);
+
+        uint256 totalMintedBefore = manager.stablecoinAmountMinted(alice);
+        uint256 collateralBefore = manager.collateralDeposited(alice,weth);
+        uint256 USDCollateralBefore = manager.getCollateralInUSD(alice);
+        
+        vm.expectEmit(true, false, false, true); 
+        emit IMyStableCoinManager.CollateralDeposited(alice, weth ,collateralAmount);
+        manager.depositCollateral(weth, collateralAmount);
+
+        uint256 totalMintedAfter = manager.stablecoinAmountMinted(alice);
+        uint256 collateralAfter = manager.collateralDeposited(alice,weth);
+        uint256 USDCollateralAfter = manager.getCollateralInUSD(alice);
+
+        assertEq(totalMintedBefore,totalMintedAfter);
+        assertGt(collateralAfter,collateralBefore);
+        assertGt(USDCollateralAfter,USDCollateralBefore);
+        assertEq(collateralAfter,collateralAmount);
+        assertEq(USDCollateralAfter,20000e18);
+
+        vm.stopPrank();
+    }
+
+    function test_mint_MST() public {
+        test_deposit_collateral();
+
+        vm.startPrank(alice);
+
+        uint256 amountToMint = 5000e18;
+
+        vm.expectEmit(true, false, false, true); 
+        emit Transfer(address(0), alice, amountToMint);
+        manager.mintMST(amountToMint);
+
+        uint256 totalMintedAfter = manager.stablecoinAmountMinted(alice);
+
+        assertEq(totalMintedAfter,amountToMint);
+        assertEq(myStablecoin.balanceOf(alice),amountToMint);
+        assertGt(manager.getHealthFactor(alice), 1e18);
+
+        vm.stopPrank();
+    }
+
+    function test_fail_mint_MST_zero_amount() public {
+        test_deposit_collateral();
+
+        vm.startPrank(alice);
+
+        vm.expectRevert(MyStablecoinManager.StablecoinManager_ZeroAmount.selector);
+        manager.mintMST(0);
+
+        vm.stopPrank();
+    }
+
+    function test_fail_mint_MST_health_factor() public {
+        test_deposit_collateral();
+
+        vm.startPrank(alice);
+
+        uint256 amountToMint = 17300e18;
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                MyStablecoinManager.StablecoinManager_BreakHealthFactor.selector,
+                578034682080924855
+            )
+        );
+
+        manager.mintMST(amountToMint);
+
+        vm.stopPrank();
+    }
+
+    function test_deposit_collateral_and_mint_MST() public {
+        uint256 collateralAmount = 10 ether;
+        approveAmountCollateral(collateralAmount);
+        uint256 amountToMint = 5000e18;
+
+        vm.startPrank(alice);
+
+        uint256 totalMintedBefore = manager.stablecoinAmountMinted(alice);
+        uint256 collateralBefore = manager.collateralDeposited(alice,weth);
+        uint256 USDCollateralBefore = manager.getCollateralInUSD(alice);
+        
+        manager.depositCollateralAndMint(weth, collateralAmount,amountToMint);
+
+        uint256 totalMintedAfter = manager.stablecoinAmountMinted(alice);
+        uint256 collateralAfter = manager.collateralDeposited(alice,weth);
+        uint256 USDCollateralAfter = manager.getCollateralInUSD(alice);
+
+        assertEq(totalMintedBefore,0);
+        assertEq(totalMintedAfter,amountToMint);
+        assertEq(myStablecoin.balanceOf(alice),totalMintedAfter);
+
+        assertGt(collateralAfter,collateralBefore);
+        assertGt(USDCollateralAfter,USDCollateralBefore);
+
+        assertEq(collateralAfter,collateralAmount);
+        assertEq(USDCollateralAfter,20000e18);
+
+        vm.stopPrank();
+    }
+    function approveAmountCollateral(uint collateralAmount) private {
+        vm.startPrank(alice);
+        ERC20Mock(weth).approve(address(manager), collateralAmount);
         vm.stopPrank();
     }
 }

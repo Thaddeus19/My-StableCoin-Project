@@ -23,7 +23,7 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
 
     //Errors
-    error StablecoinManager_DepositZeroAmount();
+    error StablecoinManager_ZeroAmount();
     error StablecoinManager_TokenNotAllowed();
     error StablecoinManager_AddressZero();
     error StablecoinManager_LengthMismatch();
@@ -46,14 +46,14 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     ///@dev 150% overcollateralized
     uint256 private constant THRESHOLD = 50;
     uint256 private constant LIQUIDATION_PRECISION = 100;
-    uint256 private constant MIN_HEALTHFACTOR = 1;
+    uint256 private constant MIN_HEALTHFACTOR = 1e18; //1e18 = 1 HEALTHFACTOR
     ///@dev 10% bonus
     uint256 private constant LIQUIDATION_BONUS = 10;
 
     //modifier
     function notZeroAmount(uint256 amount) private pure {
         if (amount == 0) {
-            revert StablecoinManager_DepositZeroAmount();
+            revert StablecoinManager_ZeroAmount();
         }
     }
 
@@ -223,18 +223,19 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
         USDValue = ((uint256(price) * PRICE_PRECISION) * amount) / PRECISION;
     }
 
-    function getTokenAmountFromUSD(address collateralToken, uint256 USDAmount) private view returns (uint256) {
+    ///@param USDAmount The USD Amount in WEI. 1 USD = 1e18;
+    function getTokenAmountFromUSD(address collateralToken, uint256 USDAmount) public view returns (uint256) {
         (, int256 price,, /* uint256 updatedAt */,) =
             AggregatorV3Interface(priceInfo[collateralToken]).latestRoundData();
 
-        return (USDAmount * PRECISION) / uint256(price) * PRICE_PRECISION;
+        return (USDAmount * PRECISION) / (uint256(price) * PRICE_PRECISION);
     }
 
     //Internal & Private Functions
     function verifyHealthFactor(address user) private view {
 
-        uint256 totalDebt = stablecoinAmountMinted[user];
-        if (totalDebt == 0) return; //User has no debt, there is nothing to verify
+        uint256 totalMSTMInted = stablecoinAmountMinted[user];
+        if (totalMSTMInted == 0) return; //User has no debt, there is nothing to verify
 
         uint256 healthFactor = _healthFactor(user);
 
@@ -245,7 +246,7 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
 
     ///@notice If a user healthFactor goes below 1, they can be liquidated.
     function _healthFactor(address user) private view returns (uint256 healthFactor) {
-        uint256 totalMSTMInted = stablecoinAmountMinted[msg.sender];
+        uint256 totalMSTMInted = stablecoinAmountMinted[user];
         uint256 USDCollateral = getCollateralInUSD(user);
 
         uint256 collateraladjustment = (USDCollateral * THRESHOLD) / LIQUIDATION_PRECISION;
