@@ -6,6 +6,7 @@ import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/Reentrancy
 import {SafeERC20, IERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {AggregatorV3Interface} from "@chainlink/interfaces/feeds/AggregatorV3Interface.sol";
 import {IMyStableCoinManager} from "./interfaces/IMyStableCoinManager.sol";
+import {FixedPointMathLib} from "@solady/utils/FixedPointMathLib.sol";
 import {MyStablecoin} from "./MyStableCoin.sol";
 
 /* @title: MyStablecoinManager
@@ -31,6 +32,7 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     error StablecoinManager_MintFail();
     error StablecoinManager_HealthFactorOK();
     error StablecoinManager_HealthFactorStillBroken();
+    error StablecoinManager_InvalidPriceOracle();
 
     mapping(uint256 id => address token) private tokenList;
     mapping(address token => bool status) public tokenAllowed;
@@ -44,7 +46,7 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     uint256 private constant PRICE_PRECISION = 1e10;
     uint256 private constant PRECISION = 1e18;
     ///@dev 150% overcollateralized
-    uint256 private constant THRESHOLD = 50;
+    uint256 private constant THRESHOLD = 150;
     uint256 private constant LIQUIDATION_PRECISION = 100;
     uint256 private constant MIN_HEALTHFACTOR = 1e18; //1e18 = 1 HEALTHFACTOR
     ///@dev 10% bonus
@@ -134,33 +136,44 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
             revert StablecoinManager_MintFail();
         }
     }
-    /* $200 Collateral
+    /*  $200 Collateral
         100 MST
-        (USDCollateral * THRESHOLD) / LIQUIDATION_PRECISION;
-        200 * 50 / 100 = 100
+        (USDCollateral * LIQUIDATION_PRECISION) / THRESHOLD;
+        200 * 100 / 150 = 133.33333333
         healthFactor = (collateraladjustment * PRECISION) / totalMSTMInted;
-        100 * 1e18 / 100e18 = 1
-        1 < 1 false
+        collateraladjustment = 200 * 0.6666666667 = 133.33333334;
+        healthFactor = (133.33333334) / 100 = 1.333
+
+        healthFactor = 133333333340000000000 * 1e18 / 100e18 = 1.333333333e18
+        1.333333333e18 < 1 false
         -----------
         $200 Collateral
         50 MST
-        (USDCollateral * THRESHOLD) / LIQUIDATION_PRECISION;
-        200 * 50 / 100 = 100
+        (USDCollateral * LIQUIDATION_PRECISION) / THRESHOLD;
+        200 * 100 / 150 = 133.33333333
         healthFactor = (collateraladjustment * PRECISION) / totalMSTMInted;
-        100 * 1e18 / 50e18 = 2
-        2 < 1 false
+        collateraladjustment = 200 * 0.6666666667 = 133.33333334;
+        healthFactor = (133.33333334) / 50 = 2.6666666668
+
+        healthFactor = 133333333340000000000 * 1e18 / 50e18 = 2.666666666e18
+        2.666666666e18 < 1 false
         -----------------------------
         $200 Collateral
         0 MST
-        (USDCollateral * THRESHOLD) / LIQUIDATION_PRECISION;
-        200 * 50 / 100 = 100
+        (USDCollateral * LIQUIDATION_PRECISION) / THRESHOLD;
+        200 * 100 / 150 = 133.33333333
         healthFactor = (collateraladjustment * PRECISION) / totalMSTMInted;
-        100 * 1e18 / 0 = error
-        revert
+        collateraladjustment = 200 * 0.6666666667 = 133.33333334;
+        healthFactor = (133.33333334) / 0 = error
 
-        so verifyHealthFactor(msg.sender) is not placed in function burnMST
-        With the update to the verifyHealthFactor function it no longer reverts if the user has 0 in totalMSTMInted; but I don't see the need to validate the HealthFactor. 
-        Since if you burn some or all of the tokens; you are releasing your collateral from debt.
+        healthFactor = 133333333340000000000 * 1e18 / 0 = error
+        error < 1 false revert
+
+        Intentionally don't call verifyHealthFactor(msg.sender) inside burnMST.
+        Burning debt is always allowed, even when the user is undercollateralized.
+        Health factor is only validated in functions that release collateral.
+        The updated verifyHealthFactor no longer reverts when totalMSTMInted == 0,
+        since burning debt effectively reduces the user’s obligation and improves their position.
      */
 
     function burnMST(uint256 amountToBurn) public nonReentrant {
@@ -169,11 +182,64 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
         _burnMST(msg.sender, msg.sender, amountToBurn);
     }
 
+    /* tokenAmountFromDebtpaid = (USDAmount * 1e18 / (uint256(price)));
+       bonusAmount = (tokenAmountFromDebtpaid * LIQUIDATION_BONUS) / LIQUIDATION_PRECISION;
+       totalCollateralForLiquidator = tokenAmountFromDebtpaid + bonusAmount;
+
+    Scenario #1
+    - Opening price: 2000e18
+    - Collateral: 0.1 ETH
+    - Collateral in USD: 200
+    - Price drops to: 1480e18
+    - Collateral in USD: 148
+
+    Liquidation calculation:
+    - USDAmount = 100 USD
+    - tokenAmountFromDebtPaid = (100e18 * 1e18) / 1480e18 = 6.75676e16 (0.06756756756756757)
+    - bonusAmount = (6.75676e16 * 10) / 100 = 6.75676e15 (0.00675676)
+    - totalCollateralForLiquidator = 6.75676e16 + 6.75676e15 = 7.432436e16 (0.07432436)
+    - 7.432436e16 > 1e17 → false (no overflow)
+    - userRemainingCollateral = 2.567564e16 (0.02567564)
+
+    Scenario #2 — Black Swan Event (43.1% ETH price drop)
+    - Opening price: 2000e18
+    - Collateral: 0.1 ETH
+    - Collateral in USD: 200
+    - Price drops to: 1138e18
+    - Collateral in USD: 113.80
+
+    Liquidation calculation:
+    - USDAmount = 100 USD
+    - tokenAmountFromDebtPaid = (100e18 * 1e18) / 1138e18 = 8.7872e16 (0.087872)
+    - bonusAmount = (8.7872e16 * 10) / 100 = 8.7872e15 (0.0087872)
+    - totalCollateralForLiquidator = 8.7872e16 + 8.7872e15 = 9.66592e16 (0.0966592)
+    - 9.66592e16 > 1e17 → false (no overflow)
+    - userRemainingCollateral = 3.3408e15 (0.0033408)
+
+    The following scenario demonstrates the risk of using highly volatile cryptocurrencies or tokens — especially shitcoins — as collateral.
+
+    Scenario with Worldcoin (WLD)
+    - Opening price: 1.65e18 (1.65)
+    - Collateral: 121.2121 WLD
+    - Collateral in USD: 200
+    - Price drops to: 8.9e17 (0.89 → 46.06% drop in 14 days)
+    - Collateral in USD: 107.87
+
+    Liquidation calculation:
+    - USDAmount = 100 USD
+    - tokenAmountFromDebtPaid = (100e18 * 1e18) / 8.9e17 = 1.1235955e20 (112.35955 WLD)
+    - bonusAmount = (1.1235955e20 * 10) / 100 = 1.1235955e19 (11.235955 WLD)
+    - totalCollateralForLiquidator = 1.1235955e20 + 1.1235955e19 = 1.23595505e20 (123.595505 WLD)
+    - 1.23595505e20 > 1.212121e20 → true → liquidation function reverts (not enough collateral to pay liquidator)
+    - userRemainingCollateral = 0
+    */
     function liquidate(address collateralToken, address user, uint256 debtAmount) external nonReentrant {
         notZeroAmount(debtAmount);
         isAllowToken(collateralToken);
 
-        uint256 startHealthFactor = _healthFactor(user);
+        uint256 totalMSTMInted = stablecoinAmountMinted[user];
+
+        uint256 startHealthFactor = _healthFactor(user, totalMSTMInted);
         if (startHealthFactor >= MIN_HEALTHFACTOR) {
             revert StablecoinManager_HealthFactorOK();
         }
@@ -188,7 +254,7 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
 
         _burnMST(msg.sender, user, debtAmount);
 
-        uint256 finalHealthFactor = _healthFactor(user);
+        uint256 finalHealthFactor = _healthFactor(user, stablecoinAmountMinted[user]);
         if (finalHealthFactor <= startHealthFactor) {
             revert StablecoinManager_HealthFactorStillBroken();
         }
@@ -198,7 +264,11 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
 
     //View Functions
     function getHealthFactor(address user) external view returns (uint256 healthFactor) {
-        healthFactor = _healthFactor(user);
+        uint256 totalMSTMInted = stablecoinAmountMinted[user];
+
+        if (totalMSTMInted == 0) return type(uint256).max; //User has no debt, nothing to verify
+
+        healthFactor = _healthFactor(user, totalMSTMInted);
     }
 
     function getCollateralInUSD(address user) public view returns (uint256 USDCollateral) {
@@ -217,10 +287,12 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
 
     ///@notice para evitar manipulaciones agregar una validacion para verificar que updatedAt no supere el maximo de tiempo
     ///que toleramos de actualizacion. Ejemplo 5 min si updatedAt fue hace mas de 5 min revertir la funcion o retornar 0 como valor.
-    function getUSDValue(address token, uint256 amount) public view returns (uint256 USDValue) {
+    function getUSDValue(address token, uint256 amount) public view returns (uint256) {
         (, int256 price,, /* uint256 updatedAt */,) = AggregatorV3Interface(priceInfo[token]).latestRoundData();
 
-        USDValue = ((uint256(price) * PRICE_PRECISION) * amount) / PRECISION;
+        if (price <= 0) return 0;
+
+        return FixedPointMathLib.mulWad((uint256(price) * PRICE_PRECISION), amount);
     }
 
     ///@param USDAmount The USD Amount in WEI. 1 USD = 1e18;
@@ -228,16 +300,19 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
         (, int256 price,, /* uint256 updatedAt */,) =
             AggregatorV3Interface(priceInfo[collateralToken]).latestRoundData();
 
-        return (USDAmount * PRECISION) / (uint256(price) * PRICE_PRECISION);
+        if (price <= 0) {
+            revert StablecoinManager_InvalidPriceOracle();
+        }
+
+        return FixedPointMathLib.divWad(USDAmount, (uint256(price) * PRICE_PRECISION));
     }
 
     //Internal & Private Functions
     function verifyHealthFactor(address user) private view {
-
         uint256 totalMSTMInted = stablecoinAmountMinted[user];
-        if (totalMSTMInted == 0) return; //User has no debt, there is nothing to verify
+        if (totalMSTMInted == 0) return; //User has no debt, nothing to verify
 
-        uint256 healthFactor = _healthFactor(user);
+        uint256 healthFactor = _healthFactor(user, totalMSTMInted);
 
         if (healthFactor < MIN_HEALTHFACTOR) {
             revert StablecoinManager_BreakHealthFactor(healthFactor);
@@ -245,13 +320,14 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     }
 
     ///@notice If a user healthFactor goes below 1, they can be liquidated.
-    function _healthFactor(address user) private view returns (uint256 healthFactor) {
-        uint256 totalMSTMInted = stablecoinAmountMinted[user];
+    function _healthFactor(address user, uint256 totalMSTMInted) private view returns (uint256 healthFactor) {
         uint256 USDCollateral = getCollateralInUSD(user);
 
-        uint256 collateraladjustment = (USDCollateral * THRESHOLD) / LIQUIDATION_PRECISION;
+        uint256 ratio = FixedPointMathLib.divWad(LIQUIDATION_PRECISION, THRESHOLD);
 
-        healthFactor = (collateraladjustment * PRECISION) / totalMSTMInted;
+        uint256 collateraladjustment = FixedPointMathLib.mulWad(USDCollateral, ratio);
+
+        healthFactor = FixedPointMathLib.divWad(collateraladjustment, totalMSTMInted);
     }
 
     function _redeemCollateral(address token, address user, address receiver, uint256 amount) private {
