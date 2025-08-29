@@ -199,7 +199,7 @@ contract ManagerTest is Test {
         vm.expectRevert(
             abi.encodeWithSelector(
                 MyStablecoinManager.StablecoinManager_BreakHealthFactor.selector,
-                578034682080924855
+                770712909441233139
             )
         );
 

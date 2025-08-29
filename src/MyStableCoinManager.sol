@@ -17,7 +17,7 @@ import {MyStablecoin} from "./MyStableCoin.sol";
  * Our Stablecoin should always be "overCollateralized". Never, the value of all collateral <= the dolar backed 
  * value of all the MST.
  *
- * @notice Este contrato se basa en gran medida en el sistema MakerDAO DSS (DAI).
+ * @notice This contract is for study purposes only. Don't use in production without first auditing it.
  */
 
 contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {

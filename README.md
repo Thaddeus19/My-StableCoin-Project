@@ -1,66 +1,49 @@
-## Foundry
+# 🧾 Stablecoin Mechanics Study
 
-**Foundry is a blazing fast, portable and modular toolkit for Ethereum application development written in Rust.**
+This project focuses on studying the **internal mechanics of stablecoins**, from both technical and economic perspectives. It analyzes key mechanisms such as collateralization, minting, liquidation, and price stability across different types of stablecoins.
 
-Foundry consists of:
+## 📌 Purpose
 
--   **Forge**: Ethereum testing framework (like Truffle, Hardhat and DappTools).
--   **Cast**: Swiss army knife for interacting with EVM smart contracts, sending transactions and getting chain data.
--   **Anvil**: Local Ethereum node, akin to Ganache, Hardhat Network.
--   **Chisel**: Fast, utilitarian, and verbose solidity REPL.
+To explore and understand how stablecoins operate at the smart contract level — especially under stress conditions such as price drops, liquidations, and collateral volatility.
 
-## Documentation
+## 🔍 Overview
 
-https://book.getfoundry.sh/
+- Smart contract implementation to simulate collateral-backed stablecoin systems
+- Calculation of critical metrics such as:
+  - `healthFactor`
+  - `liquidationBonus`
+  - `collateralToDebtRatio`
+- Simulation of extreme volatility and risk scenarios
+- Case studies: ETH, WLD, and highly volatile tokens (e.g. shitcoins)
+- Integration with utilities like `FixedPointMathLib` from Solady
 
-## Usage
+## 🛠 Technologies Used
 
-### Build
+- Solidity 0.8.27
+- Foundry 
+- Solady (`FixedPointMathLib`)
+- Markdown documentation
 
-```shell
-$ forge build
+## 📂 Project Structure
+
+```text
+contracts/
+  └── StablecoinManager.sol
+scripts/
+  └── scenarios/
+test/
+  └── liquidation.t.sol
+README.md
 ```
 
-### Test
+## 📈 Simulated Scenarios
 
-```shell
-$ forge test
-```
+- Moderate price drops (~25%–45%)
+- Black swan events (~>40% drops)
+- Comparisons between ETH and highly volatile tokens
 
-### Format
+## 📖 Notes
 
-```shell
-$ forge fmt
-```
+This is **not** a production-grade stablecoin implementation.  
+The goal is to **analyze and document how stablecoins work**, the risks they face, and the key thresholds that govern their solvency and liquidation logic.
 
-### Gas Snapshots
-
-```shell
-$ forge snapshot
-```
-
-### Anvil
-
-```shell
-$ anvil
-```
-
-### Deploy
-
-```shell
-$ forge script script/Counter.s.sol:CounterScript --rpc-url <your_rpc_url> --private-key <your_private_key>
-```
-
-### Cast
-
-```shell
-$ cast <subcommand>
-```
-
-### Help
-
-```shell
-$ forge --help
-$ anvil --help
-$ cast --help
-```
