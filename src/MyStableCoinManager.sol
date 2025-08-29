@@ -246,7 +246,7 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
 
         uint256 tokenAmountFromDebtpaid = getTokenAmountFromUSD(collateralToken, debtAmount);
 
-        uint256 bonusAmount = (tokenAmountFromDebtpaid * LIQUIDATION_BONUS) / LIQUIDATION_PRECISION;
+        uint256 bonusAmount = FixedPointMathLib.mulDiv(tokenAmountFromDebtpaid,LIQUIDATION_BONUS,LIQUIDATION_PRECISION);
 
         uint256 totalCollateralForLiquidator = tokenAmountFromDebtpaid + bonusAmount;
 
