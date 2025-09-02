@@ -8,6 +8,7 @@ import {AggregatorV3Interface} from "@chainlink/interfaces/feeds/AggregatorV3Int
 import {IMyStableCoinManager} from "./interfaces/IMyStableCoinManager.sol";
 import {FixedPointMathLib} from "@solady/utils/FixedPointMathLib.sol";
 import {MyStablecoin} from "./MyStableCoin.sol";
+import {IToken} from "./interfaces/IToken.sol";
 
 /* @title: MyStablecoinManager
  * @author: ThaddeusCrypto
@@ -33,9 +34,16 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     error StablecoinManager_HealthFactorOK();
     error StablecoinManager_HealthFactorStillBroken();
     error StablecoinManager_InvalidPriceOracle();
+    error StablecoinManager_MoreThanCollateral();
+    error StablecoinManager_NoDebt();
+
+    struct TokenInfo {
+        uint8 decimals;
+        bool status;
+    }
 
     mapping(uint256 id => address token) private tokenList;
-    mapping(address token => bool status) public tokenAllowed;
+    mapping(address token => TokenInfo) public tokenAllowed;
     mapping(address token => address priceFeed) public priceInfo;
     mapping(address userWallet => mapping(address token => uint256 amount)) public collateralDeposited;
     mapping(address userWallet => uint256 amountMinted) public stablecoinAmountMinted;
@@ -60,7 +68,7 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     }
 
     function isAllowToken(address token) private view {
-        if (!tokenAllowed[token]) {
+        if (!tokenAllowed[token].status) {
             revert StablecoinManager_TokenNotAllowed();
         }
     }
@@ -81,7 +89,8 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
 
         for (uint256 i = 0; i < tokensLength;) {
             tokenList[i] = tokens[i];
-            tokenAllowed[tokens[i]] = true;
+            tokenAllowed[tokens[i]].decimals = IToken(tokens[i]).decimals();
+            tokenAllowed[tokens[i]].status = true;
             priceInfo[tokens[i]] = prices[i];
             unchecked {
                 ++i;
@@ -95,11 +104,13 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
         notZeroAmount(amount);
         isAllowToken(token);
 
-        collateralDeposited[msg.sender][token] += amount;
-
-        emit CollateralDeposited(msg.sender, token, amount);
+        uint8 decimals = tokenAllowed[token].decimals;
+        uint256 normalizedAmount = amount * (10 ** (18 - decimals));
+        collateralDeposited[msg.sender][token] += normalizedAmount;
 
         IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
+
+        emit CollateralDeposited(msg.sender, token, amount);
     }
 
     function depositCollateralAndMint(address collateralToken, uint256 collateralAmount, uint256 amountToMint)
@@ -117,7 +128,10 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     function redeemCollateral(address token, uint256 amount) public nonReentrant {
         notZeroAmount(amount);
         isAllowToken(token);
-
+        
+        if(collateralDeposited[msg.sender][token] < amount){
+            revert StablecoinManager_MoreThanCollateral();
+        }
         _redeemCollateral(token, msg.sender, msg.sender, amount);
 
         verifyHealthFactor(msg.sender);
@@ -239,6 +253,8 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
 
         uint256 totalMSTMInted = stablecoinAmountMinted[user];
 
+        if (totalMSTMInted == 0) revert StablecoinManager_NoDebt();
+
         uint256 startHealthFactor = _healthFactor(user, totalMSTMInted);
         if (startHealthFactor >= MIN_HEALTHFACTOR) {
             revert StablecoinManager_HealthFactorOK();
@@ -246,7 +262,8 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
 
         uint256 tokenAmountFromDebtpaid = getTokenAmountFromUSD(collateralToken, debtAmount);
 
-        uint256 bonusAmount = FixedPointMathLib.mulDiv(tokenAmountFromDebtpaid,LIQUIDATION_BONUS,LIQUIDATION_PRECISION);
+        uint256 bonusAmount =
+            FixedPointMathLib.mulDiv(tokenAmountFromDebtpaid, LIQUIDATION_BONUS, LIQUIDATION_PRECISION);
 
         uint256 totalCollateralForLiquidator = tokenAmountFromDebtpaid + bonusAmount;
 
@@ -285,8 +302,8 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
         }
     }
 
-    ///@notice para evitar manipulaciones agregar una validacion para verificar que updatedAt no supere el maximo de tiempo
-    ///que toleramos de actualizacion. Ejemplo 5 min si updatedAt fue hace mas de 5 min revertir la funcion o retornar 0 como valor.
+    ///@notice To prevent manipulation, add a validation to verify that updatedAt doesn't exceed the maximum update time we tolerate.
+    ///@notice For example, if updatedAt was more than 5 minutes ago, reverse the function or return 0 as the value.
     function getUSDValue(address token, uint256 amount) public view returns (uint256) {
         (, int256 price,, /* uint256 updatedAt */,) = AggregatorV3Interface(priceInfo[token]).latestRoundData();
 
@@ -333,9 +350,13 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     function _redeemCollateral(address token, address user, address receiver, uint256 amount) private {
         collateralDeposited[user][token] -= amount;
 
-        emit RedeemCollateral(user, receiver, token, amount);
+        uint8 decimals = tokenAllowed[token].decimals;
+        uint256 factor = 10 ** (18 - decimals);
+        uint256 normalizedAmount = FixedPointMathLib.divWad(amount, factor);
 
-        IERC20(token).safeTransfer(receiver, amount);
+        IERC20(token).safeTransfer(receiver, normalizedAmount);
+
+        emit RedeemCollateral(user, receiver, token, amount);
     }
 
     function _burnMST(address payingUser, address onBehalfOf, uint256 amountToBurn) private {
