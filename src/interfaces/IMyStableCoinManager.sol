@@ -38,7 +38,6 @@ interface IMyStableCoinManager {
     ///@param amountToBurn The amount of MST token to brun
     function burnMST(uint256 amountToBurn) external;
 
-    ///@param token the ERC20 token address of the user's collateral to be liquidated
     ///@param user the wallet of the user to be liquidated
     ///@param debtAmount the amount of MST due from the user
     ///@notice This function will be in charge of liquidated the debts that break the health factor.
@@ -46,7 +45,7 @@ interface IMyStableCoinManager {
     ///so that the user who is going to liquidated the debt has a bonus or incentive to do so.
     ///@dev A know bug would be if the protocol were 100 % or less collateralized , then we wouldn't be able to incentive the liquidators.
     ///For example, if the price of the collateral plummeted before anyone could be liquidated.
-    function liquidate(address token, address user, uint256 debtAmount) external;
+    function liquidate(address user, uint256 debtAmount) external;
 
     function getHealthFactor(address user) external view returns(uint healthFactor);
 }

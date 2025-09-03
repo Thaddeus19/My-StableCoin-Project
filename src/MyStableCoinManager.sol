@@ -36,6 +36,21 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     error StablecoinManager_InvalidPriceOracle();
     error StablecoinManager_MoreThanCollateral();
     error StablecoinManager_NoDebt();
+    error StablecoinManager_InsufficientCollateral();
+    error StablecoinManager_StalePrice(address token, uint256 updatedAt);
+
+    struct LiquidationsParams {
+        uint256 usdToRepay;
+        uint256 bonusUSD;
+        uint256 totalUSDRequired;
+        uint256 usdRecovered;
+        address token;
+        uint256 userCollateral;
+        uint256 collateralInUSD;
+        uint256 remainingUSD;
+        uint256 redeemUSD;
+        uint256 redeemAmount;
+    }
 
     struct TokenInfo {
         uint8 decimals;
@@ -59,6 +74,7 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     uint256 private constant MIN_HEALTHFACTOR = 1e18; //1e18 = 1 HEALTHFACTOR
     ///@dev 10% bonus
     uint256 private constant LIQUIDATION_BONUS = 10;
+    uint256 private constant MAX_PRICE_DELAY = 1 hours;
 
     //modifier
     function notZeroAmount(uint256 amount) private pure {
@@ -128,8 +144,8 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     function redeemCollateral(address token, uint256 amount) public nonReentrant {
         notZeroAmount(amount);
         isAllowToken(token);
-        
-        if(collateralDeposited[msg.sender][token] < amount){
+
+        if (collateralDeposited[msg.sender][token] < amount) {
             revert StablecoinManager_MoreThanCollateral();
         }
         _redeemCollateral(token, msg.sender, msg.sender, amount);
@@ -247,9 +263,9 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     - 1.23595505e20 > 1.212121e20 → true → liquidation function reverts (not enough collateral to pay liquidator)
     - userRemainingCollateral = 0
     */
-    function liquidate(address collateralToken, address user, uint256 debtAmount) external nonReentrant {
+
+    function liquidate(address user, uint256 debtAmount) external nonReentrant {
         notZeroAmount(debtAmount);
-        isAllowToken(collateralToken);
 
         uint256 totalMSTMInted = stablecoinAmountMinted[user];
 
@@ -260,16 +276,54 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
             revert StablecoinManager_HealthFactorOK();
         }
 
-        uint256 tokenAmountFromDebtpaid = getTokenAmountFromUSD(collateralToken, debtAmount);
+        LiquidationsParams memory liquidationsParams;
 
-        uint256 bonusAmount =
-            FixedPointMathLib.mulDiv(tokenAmountFromDebtpaid, LIQUIDATION_BONUS, LIQUIDATION_PRECISION);
+        liquidationsParams.usdToRepay = debtAmount;
 
-        uint256 totalCollateralForLiquidator = tokenAmountFromDebtpaid + bonusAmount;
+        liquidationsParams.bonusUSD =
+            FixedPointMathLib.mulDiv(liquidationsParams.usdToRepay, LIQUIDATION_BONUS, LIQUIDATION_PRECISION);
 
-        _redeemCollateral(collateralToken, user, msg.sender, totalCollateralForLiquidator);
+        liquidationsParams.totalUSDRequired = liquidationsParams.usdToRepay + liquidationsParams.bonusUSD;
 
-        _burnMST(msg.sender, user, debtAmount);
+        uint256 i = 0;
+
+        while (tokenList[i] != address(0) && liquidationsParams.usdRecovered < liquidationsParams.totalUSDRequired) {
+            liquidationsParams.token = tokenList[i];
+            liquidationsParams.userCollateral = collateralDeposited[user][liquidationsParams.token];
+
+            if (liquidationsParams.userCollateral == 0) {
+                unchecked {
+                    ++i;
+                }
+                continue;
+            }
+
+            liquidationsParams.collateralInUSD =
+                getUSDValue(liquidationsParams.token, liquidationsParams.userCollateral);
+
+            liquidationsParams.remainingUSD = liquidationsParams.totalUSDRequired - liquidationsParams.usdRecovered;
+
+            liquidationsParams.redeemUSD = liquidationsParams.collateralInUSD > liquidationsParams.remainingUSD
+                ? liquidationsParams.remainingUSD
+                : liquidationsParams.collateralInUSD;
+
+            liquidationsParams.redeemAmount =
+                getTokenAmountFromUSD(liquidationsParams.token, liquidationsParams.redeemUSD);
+
+            _redeemCollateral(liquidationsParams.token, user, msg.sender, liquidationsParams.redeemAmount);
+
+            liquidationsParams.usdRecovered += liquidationsParams.redeemUSD;
+
+            unchecked {
+                ++i;
+            }
+        }
+
+        if (liquidationsParams.usdRecovered < liquidationsParams.totalUSDRequired) {
+            revert StablecoinManager_InsufficientCollateral();
+        }
+
+        _burnMST(msg.sender, user, liquidationsParams.usdToRepay);
 
         uint256 finalHealthFactor = _healthFactor(user, stablecoinAmountMinted[user]);
         if (finalHealthFactor <= startHealthFactor) {
@@ -303,22 +357,34 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     }
 
     ///@notice To prevent manipulation, add a validation to verify that updatedAt doesn't exceed the maximum update time we tolerate.
-    ///@notice For example, if updatedAt was more than 5 minutes ago, reverse the function or return 0 as the value.
-    function getUSDValue(address token, uint256 amount) public view returns (uint256) {
-        (, int256 price,, /* uint256 updatedAt */,) = AggregatorV3Interface(priceInfo[token]).latestRoundData();
+    ///@notice For example, if updatedAt was more than 5 minutes ago, revert the function or return 0 as the value.
+    ///@dev Chainlink Oracle returns price in 1e8, so we scale it to 1e18 using PRICE_PRECISION = 1e10
+    function getUSDValue(address collateralToken, uint256 amount) public view returns (uint256) {
+        (, int256 price,, uint256 updatedAt,) = AggregatorV3Interface(priceInfo[collateralToken]).latestRoundData();
 
         if (price <= 0) return 0;
+
+        if (block.timestamp - updatedAt > MAX_PRICE_DELAY) {
+            revert StablecoinManager_StalePrice(collateralToken, updatedAt);
+        }
 
         return FixedPointMathLib.mulWad((uint256(price) * PRICE_PRECISION), amount);
     }
 
     ///@param USDAmount The USD Amount in WEI. 1 USD = 1e18;
+    ///@notice To prevent manipulation, add a validation to verify that updatedAt doesn't exceed the maximum update time we tolerate.
+    ///@notice For example, if updatedAt was more than 5 minutes ago, revert the function or return 0 as the value.
+    ///@dev Chainlink Oracle returns price in 1e8, so we scale it to 1e18 using PRICE_PRECISION = 1e10
     function getTokenAmountFromUSD(address collateralToken, uint256 USDAmount) public view returns (uint256) {
-        (, int256 price,, /* uint256 updatedAt */,) =
+        (, int256 price,, uint256 updatedAt,) =
             AggregatorV3Interface(priceInfo[collateralToken]).latestRoundData();
 
         if (price <= 0) {
             revert StablecoinManager_InvalidPriceOracle();
+        }
+
+        if (block.timestamp - updatedAt > MAX_PRICE_DELAY) {
+            revert StablecoinManager_StalePrice(collateralToken, updatedAt);
         }
 
         return FixedPointMathLib.divWad(USDAmount, (uint256(price) * PRICE_PRECISION));

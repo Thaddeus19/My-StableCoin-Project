@@ -43,11 +43,13 @@ contract ManagerTest is Test {
         ERC20Mock(wbtc).mint(alice, WBTC_BALANCE);
     }
 
-    function test_constructor_initialized() public {
+    function test_constructor_initialized() public view {
        address priceFeed1 = manager.priceInfo(weth);
        address priceFeed2 = manager.priceInfo(wbtc);
-       assertEq(manager.tokenAllowed(weth), true);
-       assertEq(manager.tokenAllowed(wbtc), true);
+       (, bool status1) = manager.tokenAllowed(weth);
+       (, bool status2) = manager.tokenAllowed(wbtc);
+       assertEq(status1, true);
+       assertEq(status2, true);
        assertEq(address(manager.myStablecoin()),address(myStablecoin));
        assertEq(address(ethUSDPriceFeed),address(priceFeed1));
        assertEq(address(btcUSDPriceFeed),address(priceFeed2));
@@ -63,7 +65,7 @@ contract ManagerTest is Test {
         priceFeeds[0] = networkConfigData.token2PriceFeed;
 
         vm.expectRevert(MyStablecoinManager.StablecoinManager_LengthMismatch.selector);
-        MyStablecoinManager managerFail = new MyStablecoinManager(address(myStablecoin),tokens,priceFeeds);
+        new MyStablecoinManager(address(myStablecoin),tokens,priceFeeds);
     }
 
     function test_fail_initialize_constructor_is_zero_address() public {
@@ -76,7 +78,7 @@ contract ManagerTest is Test {
         priceFeeds[1] = networkConfigData.token2PriceFeed;
 
         vm.expectRevert(MyStablecoinManager.StablecoinManager_AddressZero.selector);
-        MyStablecoinManager managerFail = new MyStablecoinManager(address(0),tokens,priceFeeds);
+        new MyStablecoinManager(address(0),tokens,priceFeeds);
     }
 
     function test_getUSDValue() public view {
@@ -87,7 +89,7 @@ contract ManagerTest is Test {
         assertEq(expectedUsdValue,actualUSDValue);
     }
 
-    function test_getTokenAmount_FromUSD() public {
+    function test_getTokenAmount_FromUSD() public view {
         uint256 usdAmount = 100 ether;
         uint256 expectedTokenAmount = 0.05 ether;
         uint256 actualUSDAmount = manager.getTokenAmountFromUSD(weth, usdAmount);
