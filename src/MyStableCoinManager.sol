@@ -140,15 +140,16 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
         notZeroDeposit(amount, msg.value);
         isAllowToken(token);
 
-        uint8 decimals = tokenAllowed[token].decimals;
-        uint256 normalizedAmount = amount * (10 ** (18 - decimals));
-        collateralDeposited[msg.sender][token] += normalizedAmount;
-
         if (token != ETH_ADDRESS) {
+            uint8 decimals = tokenAllowed[token].decimals;
+            uint256 normalizedAmount = amount * (10 ** (18 - decimals));
+            collateralDeposited[msg.sender][token] += normalizedAmount;
             IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
+            emit CollateralDeposited(msg.sender, token, amount);
+        } else {
+            collateralDeposited[msg.sender][token] += msg.value;
+            emit CollateralDeposited(msg.sender, token, msg.value);
         }
-
-        emit CollateralDeposited(msg.sender, token, amount);
     }
 
     function depositCollateralAndMint(address collateralToken, uint256 collateralAmount, uint256 amountToMint)
