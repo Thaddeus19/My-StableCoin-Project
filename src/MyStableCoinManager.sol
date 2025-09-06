@@ -439,17 +439,17 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     function _redeemCollateral(address token, address user, address receiver, uint256 amount) private {
         collateralDeposited[user][token] -= amount;
 
-        uint8 decimals = tokenAllowed[token].decimals;
-        uint256 factor = 10 ** (18 - decimals);
-        uint256 normalizedAmount = FixedPointMathLib.divWad(amount, factor);
-
         if (token != ETH_ADDRESS) {
-            IERC20(token).safeTransfer(receiver, normalizedAmount);
-        } else {
-            sendEther(receiver, normalizedAmount);
-        }
+            uint8 decimals = tokenAllowed[token].decimals;
+            uint256 factor = 10 ** (18 - decimals);
+            uint256 normalizedAmount = amount / factor;
 
-        emit RedeemCollateral(user, receiver, token, amount);
+            IERC20(token).safeTransfer(receiver, normalizedAmount);
+            emit RedeemCollateral(user, receiver, token, normalizedAmount);
+        } else {
+            sendEther(receiver, amount);
+            emit RedeemCollateral(user, receiver, token, amount);
+        }
     }
 
     function _burnMST(address payingUser, address onBehalfOf, uint256 amountToBurn) private {
