@@ -13,13 +13,15 @@ contract MockV3Aggregator {
     int256 public latestAnswer;
     uint256 public latestTimestamp;
     uint256 public latestRound;
+    string public name;
 
     mapping(uint256 => int256) public getAnswer;
     mapping(uint256 => uint256) public getTimestamp;
     mapping(uint256 => uint256) private getStartedAt;
 
-    constructor(uint8 _decimals, int256 _initialAnswer) {
+    constructor(uint8 _decimals, int256 _initialAnswer, string memory _name) {
         decimals = _decimals;
+        name = _name;
         updateAnswer(_initialAnswer);
     }
 

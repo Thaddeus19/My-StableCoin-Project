@@ -18,11 +18,13 @@ contract NetworkConfig is Script {
     uint8 public constant DECIMALS = 8;
     int256 public constant TOKEN1_INITIAL_PRICE = 2000e8;
     int256 public constant TOKEN2_INITIAL_PRICE = 5000e8;
-
+    address constant ETHER_ADDRESS = 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE;
     constructor() {
         //0xe1f58df0b51f34f4835aba989f0aa2f2e66218cab53207bafd3dbf37270bd39a = sepolia
+        /* networkconfig[0xe1f58df0b51f34f4835aba989f0aa2f2e66218cab53207bafd3dbf37270bd39a].token1 =
+            0xdd13E55209Fd76AfE204dBda4007C227904f0a81; //WETH */
         networkconfig[0xe1f58df0b51f34f4835aba989f0aa2f2e66218cab53207bafd3dbf37270bd39a].token1 =
-            0xdd13E55209Fd76AfE204dBda4007C227904f0a81; //WETH
+            ETHER_ADDRESS; //ETH
         networkconfig[0xe1f58df0b51f34f4835aba989f0aa2f2e66218cab53207bafd3dbf37270bd39a].token2 =
             0x29f2D40B0605204364af54EC677bD022dA425d03; //WBTC Aave
         networkconfig[0xe1f58df0b51f34f4835aba989f0aa2f2e66218cab53207bafd3dbf37270bd39a].token1PriceFeed =
@@ -38,16 +40,16 @@ contract NetworkConfig is Script {
     function getMockNetworkConfig() public returns (NetworkConfigData memory config) {
         vm.startBroadcast();
 
-        MockV3Aggregator token1PriceFeed = new MockV3Aggregator(DECIMALS, TOKEN1_INITIAL_PRICE);
-        ERC20Mock token1Mock = new ERC20Mock("WETH", "WETH", 20e18);
+        MockV3Aggregator token1PriceFeed = new MockV3Aggregator(DECIMALS, TOKEN1_INITIAL_PRICE, "ETH/USD");
+        //ERC20Mock token1Mock = new ERC20Mock("WETH", "WETH", 20e18, 0);
 
-        MockV3Aggregator token2PriceFeed = new MockV3Aggregator(DECIMALS, TOKEN2_INITIAL_PRICE);
-        ERC20Mock token2Mock = new ERC20Mock("WBTC", "WBTC", 5e18);
+        MockV3Aggregator token2PriceFeed = new MockV3Aggregator(DECIMALS, TOKEN2_INITIAL_PRICE, "WBTC/USD");
+        ERC20Mock token2Mock = new ERC20Mock("WBTC", "WBTC", 5e8, DECIMALS);
 
         vm.stopBroadcast();
         config.token1PriceFeed = address(token1PriceFeed);
         config.token2PriceFeed = address(token2PriceFeed);
-        config.token1 = address(token1Mock);
+        config.token1 = ETHER_ADDRESS;
         config.token2 = address(token2Mock);
     }
 

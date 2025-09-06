@@ -26,6 +26,7 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
 
     //Errors
     error StablecoinManager_ZeroAmount();
+    error StablecoinManager_OnlyOneAmount();
     error StablecoinManager_TokenNotAllowed();
     error StablecoinManager_AddressZero();
     error StablecoinManager_LengthMismatch();
@@ -38,6 +39,7 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     error StablecoinManager_NoDebt();
     error StablecoinManager_InsufficientCollateral();
     error StablecoinManager_StalePrice(address token, uint256 updatedAt);
+    error StablecoinManager_FailedTransferETH();
 
     struct LiquidationsParams {
         uint256 usdToRepay;
@@ -75,10 +77,21 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     ///@dev 10% bonus
     uint256 private constant LIQUIDATION_BONUS = 10;
     uint256 private constant MAX_PRICE_DELAY = 1 hours;
+    address private constant ETH_ADDRESS = 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE;
 
     //modifier
-    function notZeroAmount(uint256 amount) private pure {
-        if (amount == 0) {
+    function notZeroDeposit(uint256 tokenAmount, uint256 nativeAmount) private pure {
+        if (tokenAmount == 0 && nativeAmount == 0) {
+            revert StablecoinManager_ZeroAmount();
+        }
+
+        if (tokenAmount != 0 && nativeAmount != 0) {
+            revert StablecoinManager_OnlyOneAmount();
+        }
+    }
+
+    function notZeroAmount(uint256 tokenAmount) private pure {
+        if (tokenAmount == 0) {
             revert StablecoinManager_ZeroAmount();
         }
     }
@@ -105,9 +118,16 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
 
         for (uint256 i = 0; i < tokensLength;) {
             tokenList[i] = tokens[i];
-            tokenAllowed[tokens[i]].decimals = IToken(tokens[i]).decimals();
+
+            if (tokens[i] == ETH_ADDRESS) {
+                tokenAllowed[tokens[i]].decimals = 18;
+            } else {
+                tokenAllowed[tokens[i]].decimals = IToken(tokens[i]).decimals();
+            }
+
             tokenAllowed[tokens[i]].status = true;
             priceInfo[tokens[i]] = prices[i];
+
             unchecked {
                 ++i;
             }
@@ -116,21 +136,24 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     }
 
     //External functions
-    function depositCollateral(address token, uint256 amount) public nonReentrant {
-        notZeroAmount(amount);
+    function depositCollateral(address token, uint256 amount) public payable nonReentrant {
+        notZeroDeposit(amount, msg.value);
         isAllowToken(token);
 
         uint8 decimals = tokenAllowed[token].decimals;
         uint256 normalizedAmount = amount * (10 ** (18 - decimals));
         collateralDeposited[msg.sender][token] += normalizedAmount;
 
-        IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
+        if (token != ETH_ADDRESS) {
+            IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
+        }
 
         emit CollateralDeposited(msg.sender, token, amount);
     }
 
     function depositCollateralAndMint(address collateralToken, uint256 collateralAmount, uint256 amountToMint)
         external
+        payable
     {
         depositCollateral(collateralToken, collateralAmount);
         mintMST(amountToMint);
@@ -376,8 +399,7 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     ///@notice For example, if updatedAt was more than 5 minutes ago, revert the function or return 0 as the value.
     ///@dev Chainlink Oracle returns price in 1e8, so we scale it to 1e18 using PRICE_PRECISION = 1e10
     function getTokenAmountFromUSD(address collateralToken, uint256 USDAmount) public view returns (uint256) {
-        (, int256 price,, uint256 updatedAt,) =
-            AggregatorV3Interface(priceInfo[collateralToken]).latestRoundData();
+        (, int256 price,, uint256 updatedAt,) = AggregatorV3Interface(priceInfo[collateralToken]).latestRoundData();
 
         if (price <= 0) {
             revert StablecoinManager_InvalidPriceOracle();
@@ -420,7 +442,11 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
         uint256 factor = 10 ** (18 - decimals);
         uint256 normalizedAmount = FixedPointMathLib.divWad(amount, factor);
 
-        IERC20(token).safeTransfer(receiver, normalizedAmount);
+        if (token != ETH_ADDRESS) {
+            IERC20(token).safeTransfer(receiver, normalizedAmount);
+        } else {
+            sendEther(receiver, normalizedAmount);
+        }
 
         emit RedeemCollateral(user, receiver, token, amount);
     }
@@ -431,5 +457,12 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
         IERC20(address(myStablecoin)).safeTransferFrom(payingUser, address(this), amountToBurn);
 
         myStablecoin.burn(amountToBurn);
+    }
+
+    function sendEther(address recipient, uint256 amount) private {
+        (bool success,) = payable(recipient).call{value: amount}("");
+        if (!success) {
+            revert StablecoinManager_FailedTransferETH();
+        }
     }
 }

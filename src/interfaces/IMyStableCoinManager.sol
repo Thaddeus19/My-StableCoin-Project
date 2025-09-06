@@ -9,14 +9,14 @@ interface IMyStableCoinManager {
     ///@param token The address of the token to deposit as collateral
     ///@param amount The amount of collateral to deposit 
     ///@param amount Sent according to the token's decimals. Example: ETH 1e18 WBTC 1e8
-    function depositCollateral(address token, uint256 amount) external;
+    function depositCollateral(address token, uint256 amount) external payable;
 
     ///@param collateralToken The address of the token to deposit as collateral
     ///@param collateralAmount The amount of collateral to deposit
     ///@param collateralAmount Sent according to the token's decimals. Example: ETH 1e18 WBTC 1e8
     ///@param amountToMint The amount of MST token to mint
     ///@notice This function will deposit your collateral and mint MST in same transaction
-    function depositCollateralAndMint(address collateralToken, uint256 collateralAmount, uint256 amountToMint) external;
+    function depositCollateralAndMint(address collateralToken, uint256 collateralAmount, uint256 amountToMint) external payable;
 
     ///@param collateralToken The address of the token to redeem 
     ///@param collateralAmount The amount of collateral to redeem
