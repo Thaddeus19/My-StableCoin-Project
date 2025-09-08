@@ -13,6 +13,7 @@ import { FixedPointMathLib } from "@solady/utils/FixedPointMathLib.sol";
 
 interface AggregatorInterface{
     function updateAnswer(int256 _answer) external;
+    function updateRoundData(uint80 _roundId, int256 _answer, uint256 _timestamp, uint256 _startedAt) external;
 }
 
 contract ManagerTest is Test {
@@ -133,6 +134,17 @@ contract ManagerTest is Test {
             )
         );
         manager.depositCollateral(wbtc, collateralAmount);
+
+        vm.stopPrank();
+    }
+
+    function test_fail_depositCollateral_Both_Tokens() public {
+        vm.startPrank(alice);
+        uint256 ETHcollateralAmount = 10 ether;
+        uint256 WBTCcollateralAmount = 5e7;
+
+        vm.expectRevert(MyStablecoinManager.StablecoinManager_OnlyOneAmount.selector);
+        manager.depositCollateral{value: ETHcollateralAmount}(wbtc, WBTCcollateralAmount);
 
         vm.stopPrank();
     }
@@ -392,6 +404,14 @@ contract ManagerTest is Test {
         manager.redeemCollateral(ETH_ADDRESS, (collateralAmount / 2));
     }
 
+    function test_fail_redeem_More_Than_Collateral() public {
+        uint256 collateralAmount = 5e7;
+        vm.startPrank(alice);
+        vm.expectRevert(MyStablecoinManager.StablecoinManager_MoreThanCollateral.selector);
+        manager.redeemCollateral(wbtc, (collateralAmount * 1e7));
+        vm.stopPrank();
+    }
+
     function test_liquidation_position() public {
         test_deposit_collateral_and_mint_MST();
         uint256 ETH_collateral = 10 ether;
@@ -415,6 +435,53 @@ contract ManagerTest is Test {
         assertLt(liquidatorETHBalanceBefore, address(liquidator).balance);
         assertEq(liquidatorETHBalanceBefore, (address(liquidator).balance - manager.getTokenAmountFromUSD(ETH_ADDRESS,totalUSDLiquidationReward)));
         vm.stopPrank();
+    }
+
+    function test_Liquidation_Insufficient_Collateral() public {
+        test_deposit_collateral();
+        uint256 collateralAmount = 10 ether;
+        uint256 MST_debt = 13333e18;
+        vm.prank(alice);
+        manager.mintMST(MST_debt);
+
+        int256 newanswer = 1450e8;
+        AggregatorInterface(address(ethUSDPriceFeed)).updateAnswer(newanswer);
+
+        vm.startPrank(liquidator);
+        myStablecoin.approve(address(manager), MST_debt);
+        
+        assertLt(manager.getHealthFactor(alice), 1e18);
+        assertEq(manager.collateralDeposited(alice,ETH_ADDRESS), collateralAmount);
+        assertEq(manager.collateralDeposited(alice,wbtc), 0);
+
+        vm.expectRevert(MyStablecoinManager.StablecoinManager_InsufficientCollateral.selector);
+        manager.liquidate(alice);
+    }
+
+    function test_Liquidation_Only_One_Collateral() public {
+        test_deposit_collateral();
+        uint256 collateralAmount = 10 ether;
+        uint256 MST_debt = 10000e18;
+        vm.prank(alice);
+        manager.mintMST(MST_debt);
+
+        int256 newanswer = 1450e8;
+        AggregatorInterface(address(ethUSDPriceFeed)).updateAnswer(newanswer);
+
+        vm.startPrank(liquidator);
+        myStablecoin.approve(address(manager), MST_debt);
+        
+        uint256 ETHCollateralBefore = manager.collateralDeposited(alice,ETH_ADDRESS);
+        assertLt(manager.getHealthFactor(alice), 1e18);
+        assertEq(ETHCollateralBefore, collateralAmount);
+        assertEq(manager.collateralDeposited(alice,wbtc), 0);
+
+        uint liquidatorETHBalanceBefore = address(liquidator).balance; 
+        manager.liquidate(alice);
+
+        assertLt(manager.collateralDeposited(alice,ETH_ADDRESS), ETHCollateralBefore);
+        assertEq(manager.collateralDeposited(alice,wbtc), 0);
+        assertGt(address(liquidator).balance, liquidatorETHBalanceBefore);
     }
 
     function test_fail_liquidation_position_not_liquidable() public {
@@ -442,6 +509,27 @@ contract ManagerTest is Test {
         manager.liquidate(alice);
         vm.stopPrank();
     }
+
+    function test_Oracle_Stale_Price() public {
+        (uint80 roundId, int256 answer, uint256 startedAt, , ) = ethUSDPriceFeed.latestRoundData();
+        uint256 timestamp = 1725835056;
+        AggregatorInterface(address(ethUSDPriceFeed)).updateRoundData(roundId, answer, timestamp, startedAt);
+        uint256 amount = 1000e18;
+        vm.warp(1757349657);
+        vm.expectRevert(
+            abi.encodeWithSelector(MyStablecoinManager.StablecoinManager_StalePrice.selector, ETH_ADDRESS,timestamp));
+        manager.getUSDValue(ETH_ADDRESS,amount);
+    }   
+
+    function test_Oracle_Invalid_Price() public {
+        (uint80 roundId,, uint256 startedAt, uint256 updatedAt, ) = ethUSDPriceFeed.latestRoundData();
+       
+        AggregatorInterface(address(ethUSDPriceFeed)).updateRoundData(roundId, 0, updatedAt, startedAt);
+        uint256 amount = 1000e18;
+        vm.warp(1757349657);
+        vm.expectRevert(MyStablecoinManager.StablecoinManager_InvalidPriceOracle.selector);
+        manager.getTokenAmountFromUSD(ETH_ADDRESS,amount);
+    }   
 
     function approveAmountCollateral(uint256 collateralAmount) private {
         vm.startPrank(alice);
