@@ -417,6 +417,32 @@ contract ManagerTest is Test {
         vm.stopPrank();
     }
 
+    function test_fail_liquidation_position_not_liquidable() public {
+        test_deposit_collateral_and_mint_MST();
+        uint256 MST_debt = 10000e18;
+
+        vm.startPrank(liquidator);
+        
+        myStablecoin.approve(address(manager), MST_debt);
+
+        vm.expectRevert(MyStablecoinManager.StablecoinManager_HealthFactorOK.selector);
+        manager.liquidate(alice);
+        vm.stopPrank();
+    }
+
+    function test_fail_liquidation_User_Without_Debt() public {
+        test_deposit_collateral();
+        uint256 MST_debt = 10000e18;
+
+        vm.startPrank(liquidator);
+        
+        myStablecoin.approve(address(manager), MST_debt);
+        
+        vm.expectRevert(MyStablecoinManager.StablecoinManager_NoDebt.selector);
+        manager.liquidate(alice);
+        vm.stopPrank();
+    }
+
     function approveAmountCollateral(uint256 collateralAmount) private {
         vm.startPrank(alice);
         ERC20Mock(wbtc).approve(address(manager), collateralAmount);
