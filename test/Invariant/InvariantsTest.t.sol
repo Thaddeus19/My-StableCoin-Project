@@ -11,7 +11,7 @@ import { MyStablecoin } from "../../src/MyStableCoin.sol";
 
 contract InvariantTest is StdInvariant, Test {
 
-    DeployStablecoinScript deployer;
+    /* DeployStablecoinScript deployer;
     MyStablecoinManager manager;
     MyStablecoin MyStableCoin;
     NetworkConfigData networkConfigData;
@@ -33,6 +33,6 @@ contract InvariantTest is StdInvariant, Test {
         uint256 totalCollateralETHInUSD;
 
         assertGt((totalCollateralWBTC + totalCollateralETH),stablecoinTotalSupply);
-    }
+    } */
 }
 

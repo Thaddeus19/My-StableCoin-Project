@@ -9,6 +9,11 @@ import {NetworkConfigData} from "../../script/NetworkConfig.s.sol";
 import {AggregatorV3Interface} from "@chainlink/interfaces/feeds/AggregatorV3Interface.sol";
 import {ERC20Mock} from "../Mocks/ERC20Mock.sol";
 import {IERC20Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
+import { FixedPointMathLib } from "@solady/utils/FixedPointMathLib.sol";
+
+interface AggregatorInterface{
+    function updateAnswer(int256 _answer) external;
+}
 
 contract ManagerTest is Test {
     //Mint event
@@ -24,9 +29,11 @@ contract ManagerTest is Test {
     address wbtc;
 
     address alice = makeAddr("alice");
+    address liquidator = makeAddr("liquidator");
 
     uint256 public constant ETH_BALANCE = 10 ether;
     uint256 public constant WBTC_BALANCE = 5e8; //5 WBTC
+    uint256 public constant MST_BALANCE = 20000e18; //20K MST
 
     function setUp() public {
         deployer = new DeployStablecoinScript();
@@ -40,6 +47,8 @@ contract ManagerTest is Test {
 
         vm.deal(alice, ETH_BALANCE);
         ERC20Mock(wbtc).mint(alice, WBTC_BALANCE);
+
+        deal(address(myStablecoin),liquidator, MST_BALANCE);
     }
 
     function test_constructor_initialized() public view {
@@ -383,9 +392,42 @@ contract ManagerTest is Test {
         manager.redeemCollateral(ETH_ADDRESS, (collateralAmount / 2));
     }
 
+    function test_liquidation_position() public {
+        test_deposit_collateral_and_mint_MST();
+        uint256 ETH_collateral = 10 ether;
+        uint256 WBTC_Collateral = 1e7; // 0.1 WBTC
+        uint256 MST_debt = 10000e18;
+        int256 newanswer = 1450e8;
+        AggregatorInterface(address(ethUSDPriceFeed)).updateAnswer(newanswer);
+
+        vm.startPrank(liquidator);
+        myStablecoin.approve(address(manager), MST_debt);
+        
+        assertLt(manager.getHealthFactor(alice), 1e18);
+        uint totalUSDLiquidationReward = getLiquidationReward(MST_debt);
+        uint liquidatorETHBalanceBefore = address(liquidator).balance;
+
+        manager.liquidate(alice);
+
+        assertEq(manager.stablecoinAmountMinted(alice),0);
+        assertLt(manager.collateralDeposited(alice, ETH_ADDRESS), ETH_collateral);
+        assertEq(manager.collateralDeposited(alice, wbtc),(WBTC_Collateral * 1e10));
+        assertLt(liquidatorETHBalanceBefore, address(liquidator).balance);
+        assertEq(liquidatorETHBalanceBefore, (address(liquidator).balance - manager.getTokenAmountFromUSD(ETH_ADDRESS,totalUSDLiquidationReward)));
+        vm.stopPrank();
+    }
+
     function approveAmountCollateral(uint256 collateralAmount) private {
         vm.startPrank(alice);
         ERC20Mock(wbtc).approve(address(manager), collateralAmount);
         vm.stopPrank();
+    }
+
+    function getLiquidationReward(uint debt) internal pure returns(uint256 totalUSDLiquidationReward) {
+        
+        uint256 bonusUSD =
+            FixedPointMathLib.mulDiv(debt, 10, 100);
+
+        totalUSDLiquidationReward = debt + bonusUSD;
     }
 }

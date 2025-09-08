@@ -287,9 +287,11 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     - 1.23595505e20 > 1.212121e20 → true → liquidation function reverts (not enough collateral to pay liquidator)
     - userRemainingCollateral = 0
     */
+    ///@dev The total liquidation vs. close factor system is used because:
+    ///1) The position is closed 100%, leaving no residual debt.
+    ///2) The system doesn't run the risk of a “half-bankrupt” user continuing to have debt.
 
-    function liquidate(address user, uint256 debtAmount) external nonReentrant {
-        notZeroAmount(debtAmount);
+    function liquidate(address user) external nonReentrant {
 
         uint256 totalMSTMInted = stablecoinAmountMinted[user];
 
@@ -302,7 +304,7 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
 
         LiquidationsParams memory liquidationsParams;
 
-        liquidationsParams.usdToRepay = debtAmount;
+        liquidationsParams.usdToRepay = totalMSTMInted;
 
         liquidationsParams.bonusUSD =
             FixedPointMathLib.mulDiv(liquidationsParams.usdToRepay, LIQUIDATION_BONUS, LIQUIDATION_PRECISION);
@@ -348,12 +350,7 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
         }
 
         _burnMST(msg.sender, user, liquidationsParams.usdToRepay);
-
-        uint256 finalHealthFactor = _healthFactor(user, stablecoinAmountMinted[user]);
-        if (finalHealthFactor <= startHealthFactor) {
-            revert StablecoinManager_HealthFactorStillBroken();
-        }
-
+      
         verifyHealthFactor(msg.sender);
     }
 
@@ -432,7 +429,7 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
         uint256 ratio = FixedPointMathLib.divWad(LIQUIDATION_PRECISION, THRESHOLD);
 
         uint256 collateraladjustment = FixedPointMathLib.mulWad(USDCollateral, ratio);
-
+    
         healthFactor = FixedPointMathLib.divWad(collateraladjustment, totalMSTMInted);
     }
 
