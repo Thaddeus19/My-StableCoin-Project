@@ -519,6 +519,10 @@ contract ManagerTest is Test {
         vm.expectRevert(
             abi.encodeWithSelector(MyStablecoinManager.StablecoinManager_StalePrice.selector, ETH_ADDRESS,timestamp));
         manager.getUSDValue(ETH_ADDRESS,amount);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(MyStablecoinManager.StablecoinManager_StalePrice.selector, ETH_ADDRESS,timestamp));
+        manager.getTokenAmountFromUSD(ETH_ADDRESS,amount);
     }   
 
     function test_Oracle_Invalid_Price() public {
