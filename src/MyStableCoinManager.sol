@@ -64,6 +64,8 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     mapping(address token => address priceFeed) public priceInfo;
     mapping(address userWallet => mapping(address token => uint256 amount)) public collateralDeposited;
     mapping(address userWallet => uint256 amountMinted) public stablecoinAmountMinted;
+    
+    uint256 private immutable tokenCount;
 
     MyStablecoin public immutable myStablecoin;
     ///@dev This is because the priceFeed of the two tokens we are going to use have 8 decimal places,
@@ -129,6 +131,7 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
             priceInfo[tokens[i]] = prices[i];
 
             unchecked {
+                ++tokenCount;
                 ++i;
             }
         }
@@ -190,6 +193,7 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
             revert StablecoinManager_MintFail();
         }
     }
+    
     /*  $200 Collateral
         100 MST
         (USDCollateral * LIQUIDATION_PRECISION) / THRESHOLD;
@@ -377,12 +381,13 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
         }
     }
 
+    ///@param amount The amount in WEI. 1 USD = 1e18;
     ///@notice To prevent manipulation, add a validation to verify that updatedAt doesn't exceed the maximum update time we tolerate.
     ///@notice For example, if updatedAt was more than 5 minutes ago, revert the function or return 0 as the value.
     ///@dev Chainlink Oracle returns price in 1e8, so we scale it to 1e18 using PRICE_PRECISION = 1e10
     function getUSDValue(address collateralToken, uint256 amount) public view returns (uint256) {
         (, int256 price,, uint256 updatedAt,) = AggregatorV3Interface(priceInfo[collateralToken]).latestRoundData();
-
+   
         if (price <= 0) return 0;
 
         if (block.timestamp - updatedAt > MAX_PRICE_DELAY) {
@@ -410,13 +415,27 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
         return FixedPointMathLib.divWad(USDAmount, (uint256(price) * PRICE_PRECISION));
     }
 
+     function getCollateralTokens() public view returns (address[] memory) {
+       address[] memory tokens = new address[](tokenCount);
+
+        for (uint256 i = 0; i < tokenCount;) {
+            tokens[i] = tokenList[i];
+
+            unchecked{
+                ++i;
+            }
+        }
+
+        return tokens;
+    }
+
     //Internal & Private Functions
     function verifyHealthFactor(address user) private view {
         uint256 totalMSTMInted = stablecoinAmountMinted[user];
         if (totalMSTMInted == 0) return; //User has no debt, nothing to verify
 
         uint256 healthFactor = _healthFactor(user, totalMSTMInted);
-
+       
         if (healthFactor < MIN_HEALTHFACTOR) {
             revert StablecoinManager_BreakHealthFactor(healthFactor);
         }
@@ -425,11 +444,11 @@ contract MyStablecoinManager is IMyStableCoinManager, ReentrancyGuardTransient {
     ///@notice If a user healthFactor goes below 1, they can be liquidated.
     function _healthFactor(address user, uint256 totalMSTMInted) private view returns (uint256 healthFactor) {
         uint256 USDCollateral = getCollateralInUSD(user);
-
+       
         uint256 ratio = FixedPointMathLib.divWad(LIQUIDATION_PRECISION, THRESHOLD);
-
+        
         uint256 collateraladjustment = FixedPointMathLib.mulWad(USDCollateral, ratio);
-    
+       
         healthFactor = FixedPointMathLib.divWad(collateraladjustment, totalMSTMInted);
     }
 

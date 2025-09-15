@@ -548,4 +548,5 @@ contract ManagerTest is Test {
 
         totalUSDLiquidationReward = debt + bonusUSD;
     }
+
 }

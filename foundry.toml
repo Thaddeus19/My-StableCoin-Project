@@ -5,7 +5,17 @@ libs = ["lib"]
 remmapings = []
 
 [invariant]
-runs = 128
-depth = 128
-fail_in_revert = false
+runs = 256
+depth = 512
+fail_in_revert = true
+include_storage = true
+include_push_bytes = true
+show_metrics = true
+dictionary_weight = 80
+
+[fuzz]
+runs = 256
+seed = '0x5e7'
+
+
 # See more config options https://github.com/foundry-rs/foundry/blob/master/crates/config/README.md#all-options
